@@ -139,7 +139,7 @@ struct StageLevelView: View {
     private func detail(for skill: StageSkill) -> String {
         switch skill {
         case .heavenSlash:
-            "朝头部瞄准的方向挥斩。刀锋扫到纸人时造成伤害，致死的一刀会沿切口分开纸人。"
+            "朝头部瞄准的方向挥出大范围斩击。刀锋扫到的远近纸人都会受伤，致死时沿切口分开。"
         case .blueOrb:
             "蓝引力核遇到纸人时停住，把范围内的纸人牵引到同一点。"
         case .redOrb:

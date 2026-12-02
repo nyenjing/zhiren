@@ -70,7 +70,7 @@ struct StageEncounterTests {
         let cast = StageCastRequest(
             skill: .heavenSlash, origin: StagePlayerPose.lookingForward.head,
             aim: StagePlayerPose.lookingForward.forward,
-            stroke: StageSlashStroke(start: SIMD2(0.335, -0.52), end: SIMD2(0.335, -0.08))
+            stroke: StageSlashStroke(start: SIMD2(0.394, -0.52), end: SIMD2(0.394, -0.08))
         )
         let sweep = try #require(StageSlashSweep(cast: cast))
         var doll = PaperDollState(id: 1, health: 100, maxHealth: 100, position: SIMD3(0, 0, -2), hurt: false)
@@ -107,6 +107,51 @@ struct StageEncounterTests {
         })
     }
 
+    @Test func slashHitsNearAndFarTargetsUnderTheSameProjectedBlade() throws {
+        let pose = StagePlayerPose(feet: .zero, forward: SIMD3(0, 0, -1), head: SIMD3(0, 0.8, 0))
+        let cast = StageCastRequest.looking(.heavenSlash, pose: pose)
+        let sweep = try #require(StageSlashSweep(cast: cast))
+        func position(progress: Float, depth: Float) -> SIMD3<Float> {
+            sweep.point(progress: progress, depth: depth) - SIMD3(0, 0.8, 0)
+        }
+        var encounter = StageEncounter(openingInvasion: false)
+        let near = encounter.spawnDoll(at: position(progress: 0.71, depth: 2))
+        let far = encounter.spawnDoll(at: position(progress: 0.71, depth: 9))
+        let offscreen = encounter.spawnDoll(at: position(progress: 1.30, depth: 7))
+        _ = encounter.tick(dt: 0.05, player: pose, casts: [cast])
+        let hits = advanceSlash(&encounter, player: pose)
+        #expect(hits.count == 2)
+        #expect(hits.contains { $0.contact.depth > 8 })
+        for hit in hits {
+            let ray = sweep.point(progress: hit.contact.progress, depth: StageSlashSweep.presentationDepth) - sweep.origin
+            let expected = sweep.origin + ray * (hit.contact.depth / StageSlashSweep.presentationDepth)
+            #expect(simd_distance(hit.contact.position, expected) < 0.001)
+        }
+        let struck = StageBalance.dollHealth - StageBalance.slashDamage
+        #expect(encounter.dolls.first { $0.id == near }?.health == struck)
+        #expect(encounter.dolls.first { $0.id == far }?.health == struck)
+        #expect(encounter.dolls.first { $0.id == offscreen }?.health == StageBalance.dollHealth)
+    }
+
+    @Test func slashTraversesEightyPercentOfItsViewLine() throws {
+        let origin = SIMD3<Float>(0, 0.8, 0)
+        let half = StageSlashSweep.viewportHalfTangents
+        for (gesture, viewSpan) in [
+            (SIMD2<Float>(0.25, 0), 2 * half.x),
+            (SIMD2<Float>(0, 0.25), 2 * half.y),
+            (SIMD2<Float>(0.25, 0.25), 2 * min(half.x, half.y) * sqrt(2))
+        ] {
+            let center = SIMD2<Float>(0, -0.30)
+            let cast = StageCastRequest(
+                skill: .heavenSlash, origin: origin, aim: SIMD3(0, 0, -1),
+                stroke: StageSlashStroke(start: center - gesture, end: center + gesture)
+            )
+            let sweep = try #require(StageSlashSweep(cast: cast))
+            let travel = simd_distance(sweep.point(progress: 0, depth: 1), sweep.point(progress: 1, depth: 1))
+            #expect(abs(travel / viewSpan - 0.8) < 0.001)
+        }
+    }
+
     private func diagonalSlash() -> StageCastRequest {
         let pose = StagePlayerPose.lookingForward
         return StageCastRequest(
@@ -115,9 +160,11 @@ struct StageEncounterTests {
         )
     }
 
-    private func advanceSlash(_ encounter: inout StageEncounter) -> [StageSlashHit] {
+    private func advanceSlash(
+        _ encounter: inout StageEncounter, player: StagePlayerPose = .lookingForward
+    ) -> [StageSlashHit] {
         (0..<7).flatMap { _ in
-            cutHits(encounter.tick(dt: 0.05, player: .lookingForward, casts: []))
+            cutHits(encounter.tick(dt: 0.05, player: player, casts: []))
         }
     }
 

@@ -72,8 +72,12 @@ final class StagePresenter {
             root.addChild(fx)
             fxRoot = fx
             let effects = StageSkillEffects()
+            let slash = slashEffects
             skillEffects = effects
-            effectsTask = Task { await effects.prepare(in: fx) }
+            effectsTask = Task {
+                await effects.prepare(in: fx)
+                await slash.prepare()
+            }
 
             let ring = ModelEntity(
                 mesh: StagePrimitive.cylinder,
@@ -129,7 +133,9 @@ final class StagePresenter {
         effectsTask?.cancel()
         effectsTask = nil
         skillEffects.teardown()
-        resetSlashEffects()
+        slashEffects.teardown()
+        cutDebris.forEach { $0.remove() }
+        cutDebris.removeAll()
         tethers.removeAll()
         flashes.removeAll()
         drifters.removeAll()
@@ -143,8 +149,10 @@ final class StagePresenter {
             session.restart()
         }
 
-        session.setReady(skillEffects.ready, status: skillEffects.failed ? "特效加载失败，请离开后重试" : "正在准备技能特效…")
-        guard skillEffects.ready else { return }
+        let effectsReady = skillEffects.ready && slashEffects.ready
+        let effectFailed = skillEffects.failed || slashEffects.failed
+        session.setReady(effectsReady, status: effectFailed ? "特效加载失败，请离开后重试" : "正在准备技能特效…")
+        guard effectsReady else { return }
         let step = min(0.05, max(0, dt))
         loadout.tick(step)
         session.decayHurt(step)

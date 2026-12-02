@@ -147,8 +147,8 @@ enum StageBalance {
     static let orbAoe: Float = 1.05
     static let pullRadius: Float = 2.55
     static let pullSpeed: Float = 4.2
-    static let slashRange: Float = 3.6
     static let slashDuration: Float = 0.32
+    static let slashAfterglow: Float = 0.20
     static let lockRange: Float = 9.5
     static let lockConeCos: Float = 0.5
     static let spawnHalfAngle: Float = 80 * .pi / 180

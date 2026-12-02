@@ -226,7 +226,7 @@ struct StageEncounter {
             }
         }
         dolls.removeAll { $0.reaction == .cutFall }
-        slashes.removeAll { $0.afterglow >= 0.2 }
+        slashes.removeAll { $0.afterglow >= StageBalance.slashAfterglow }
     }
 
     // MARK: - Projectiles

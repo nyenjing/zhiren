@@ -51,14 +51,19 @@ struct StageSlashContact: Equatable, Sendable {
 }
 
 struct StageSlashSweep: Equatable, Sendable {
+    let origin: SIMD3<Float>
     let start: SIMD3<Float>
     let end: SIMD3<Float>
     let aim: SIMD3<Float>
     let travel: SIMD3<Float>
     let normal: SIMD3<Float>
     let length: Float
-    static let near: Float = 0.48
-    static let depth = StageBalance.slashRange - near
+    private let startSlope: Float
+
+    static let presentationDepth: Float = 0.45
+    // Reference view at unit depth. The actual headset viewport varies with fit.
+    static let viewportHalfTangents = SIMD2<Float>(0.90, 0.76)
+    static let viewportCoverage: Float = 0.80
 
     init?(cast: StageCastRequest) {
         guard let stroke = cast.stroke else { return nil }
@@ -66,52 +71,70 @@ struct StageSlashSweep: Equatable, Sendable {
         let span = simd_length(delta)
         guard span > 1e-4 else { return nil }
         let view = StageSlashView(forward: cast.aim, up: stroke.viewUp)
+        let direction = delta / span
+        origin = cast.origin
         aim = view.forward
-        travel = (view.right * delta.x + view.up * delta.y) / span
-        normal = simd_cross(travel, aim)
-        length = min(3.2, max(1.6, span * 5))
+        travel = view.right * direction.x + view.up * direction.y
+
         let midpoint = (stroke.start + stroke.end) * 0.5
+        let referenceDepth: Float = 2.35
         let side = min(0.65, max(-0.65, midpoint.x))
         // A level gaze defaults to the doll's chest. Looking down already lowers the blade.
-        let gazeHeight = cast.origin.y + aim.y * 2
-        let chestBias = min(0, max(-0.90, (0.74 - gazeHeight) / max(0.5, view.up.y)))
+        let gazeHeight = origin.y + aim.y * referenceDepth
+        let chestBias = min(0, max(-0.90, (0.80 - gazeHeight) / max(0.5, view.up.y)))
         let height = chestBias + min(0.40, max(-0.52, midpoint.y + 0.30))
-        let center = cast.origin + aim * Self.near + view.right * side + view.up * height
-        start = center - travel * (length * 0.5)
-        end = center + travel * (length * 0.5)
+        let center = SIMD2(side, height) / referenceDepth
+
+        var lower: Float = -.infinity
+        var upper: Float = .infinity
+        for axis in 0..<2 where abs(direction[axis]) > 1e-6 {
+            let bound = Self.viewportHalfTangents[axis]
+            let first = (-bound - center[axis]) / direction[axis]
+            let last = (bound - center[axis]) / direction[axis]
+            lower = max(lower, min(first, last))
+            upper = min(upper, max(first, last))
+        }
+        let inset = (upper - lower) * (1 - Self.viewportCoverage) * 0.5
+        let first = center + direction * (lower + inset)
+        let last = center + direction * (upper - inset)
+        let firstRay = aim + view.right * first.x + view.up * first.y
+        start = origin + firstRay
+        end = origin + aim + view.right * last.x + view.up * last.y
+        length = (upper - lower) * Self.viewportCoverage
+        startSlope = simd_dot(first, direction)
+        normal = simd_normalize(simd_cross(travel, firstRay))
     }
 
     var orientation: simd_quatf {
-        simd_quatf(simd_float3x3(columns: (travel, normal, -aim)))
+        simd_quatf(simd_float3x3(columns: (travel, simd_cross(travel, aim), -aim)))
     }
 
+    /// The visible blade and every target at this progress share a ray from the cast viewpoint.
     func point(progress: Float, depth: Float) -> SIMD3<Float> {
-        start + travel * (progress * length) + aim * depth
+        origin + (start - origin + travel * (progress * length)) * depth
     }
 
-    /// Intersect each triangular prism of the extruded silhouette with the cut plane,
-    /// then clip the section to the part swept by the blade this frame.
+    /// Intersect each prism of the extruded silhouette with the cut plane.
+    /// Clip that section between the blade rays for this frame, at every forward depth.
     func contact(with doll: PaperDollState, from previous: Float, to progress: Float) -> StageSlashContact? {
         let pose = StageDollPose(doll)
-        let center = pose.worldPoint(SIMD3(0, 0.6, 0)) - start
-        let depth = simd_dot(center, aim)
-        let advance = simd_dot(center, travel)
+        let center = pose.worldPoint(SIMD3(0, 0.6, 0)) - origin
         let radius: Float = 0.65
         guard abs(simd_dot(center, normal)) <= radius,
-              depth >= -radius, depth <= Self.depth + radius,
-              advance >= previous * length - radius,
-              advance <= progress * length + radius else { return nil }
+              simd_dot(center, aim) >= Self.presentationDepth - radius else { return nil }
 
-        let relativeStart = pose.localPoint(start)
+        let localOrigin = pose.localPoint(origin)
         let localNormal = pose.orientation.inverse.act(normal)
         let localTravel = pose.orientation.inverse.act(travel)
         let localAim = pose.orientation.inverse.act(aim)
         let prisms = doll.hurt ? Self.hurtPrisms : Self.intactPrisms
-        let distances = prisms.vertices.map { simd_dot($0 - relativeStart, localNormal) }
+        let distances = prisms.vertices.map { simd_dot($0 - localOrigin, localNormal) }
         // Mere tangent contact has no cut surface.
         guard distances.contains(where: { $0 > 1e-5 }),
               distances.contains(where: { $0 < -1e-5 }) else { return nil }
 
+        let lowerSlope = startSlope + previous * length
+        let upperSlope = startSlope + progress * length
         var first: SIMD2<Float>?
         for prism in prisms.indices {
             var section: [SIMD2<Float>] = []
@@ -130,7 +153,7 @@ struct StageSlashSweep: Equatable, Sendable {
                 } else {
                     continue
                 }
-                let offset = vertex - relativeStart
+                let offset = vertex - localOrigin
                 let point = SIMD2(simd_dot(offset, localTravel), simd_dot(offset, localAim))
                 if !section.contains(where: { simd_distance_squared($0, point) < 1e-12 }) {
                     section.append(point)
@@ -141,25 +164,27 @@ struct StageSlashSweep: Equatable, Sendable {
             section.sort {
                 atan2($0.y - center.y, $0.x - center.x) < atan2($1.y - center.y, $1.x - center.x)
             }
-            section = Self.clip(section, axis: 0, bound: previous * length, sign: 1)
-            section = Self.clip(section, axis: 0, bound: progress * length, sign: -1)
-            section = Self.clip(section, axis: 1, bound: 0, sign: 1)
-            section = Self.clip(section, axis: 1, bound: Self.depth, sign: -1)
-            for point in section where first.map({ point.x < $0.x || (point.x == $0.x && point.y < $0.y) }) ?? true {
-                first = point
+            section = Self.clip(section, normal: SIMD2(0, 1), offset: Self.presentationDepth)
+            section = Self.clip(section, normal: SIMD2(1, -lowerSlope))
+            section = Self.clip(section, normal: SIMD2(-1, upperSlope))
+            for point in section {
+                let candidate = SIMD2(point.x / point.y, point.y)
+                if first.map({ candidate.x < $0.x || (candidate.x == $0.x && candidate.y < $0.y) }) ?? true {
+                    first = candidate
+                }
             }
         }
         guard let first else { return nil }
-        let reached = min(progress, max(previous, first.x / length))
+        let reached = min(progress, max(previous, (first.x - startSlope) / length))
         return StageSlashContact(position: point(progress: reached, depth: first.y), progress: reached, depth: first.y, sweep: self)
     }
 
-    private static func clip(_ polygon: [SIMD2<Float>], axis: Int, bound: Float, sign: Float) -> [SIMD2<Float>] {
+    private static func clip(_ polygon: [SIMD2<Float>], normal: SIMD2<Float>, offset: Float = 0) -> [SIMD2<Float>] {
         guard var previous = polygon.last else { return [] }
         var clipped: [SIMD2<Float>] = []
         for point in polygon {
-            let a = (previous[axis] - bound) * sign
-            let b = (point[axis] - bound) * sign
+            let a = simd_dot(previous, normal) - offset
+            let b = simd_dot(point, normal) - offset
             if (a >= 0) != (b >= 0) {
                 clipped.append(previous + (point - previous) * (a / (a - b)))
             }
