@@ -1,0 +1,15 @@
+{
+  "originHash" : "66d2fbe94356eac6440d4940b3ddfcacd3da75f51097d52c74e2e8acc0af84ee",
+  "pins" : [
+    {
+      "identity" : "shadergraphcoder",
+      "kind" : "remoteSourceControl",
+      "location" : "https://github.com/praeclarum/ShaderGraphCoder.git",
+      "state" : {
+        "branch" : "main",
+        "revision" : "069cc5a5d4477ca15fb1bb5bd79c758634cd4c99"
+      }
+    }
+  ],
+  "version" : 3
+}

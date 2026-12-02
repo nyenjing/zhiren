@@ -1,0 +1,12 @@
+{
+  "version": 2,
+  "skills": {
+    "apple-design": {
+      "source": "tzzs/apple-design-skill",
+      "commit": "0387580473df697d1de037987f7ca94c9564cf72",
+      "sourceType": "github",
+      "skillPath": "SKILL.md",
+      "computedHash": "632366477799136ba398deba110a1b7ab7f90b058e5c1470288ba401b103fc64"
+    }
+  }
+}

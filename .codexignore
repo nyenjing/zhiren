@@ -1,0 +1,13 @@
+# Pass explicitly to rg with --ignore-file .codexignore.
+/.derivedData*/
+DerivedData/
+.build/
+build/
+dist/
+node_modules/
+SourcePackages/
+xcuserdata/
+*.xcarchive/
+*.xcresult/
+*.xcassets/
+*.rkassets/
